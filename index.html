@@ -195,7 +195,7 @@ if (teile[0] === 'einrichten' && teile.length >= 3) {
   if (/^https:\/\/script\.google\.com\//.test(u)) { speicher.url = u; speicher.k = teile[2]; speichern(); }
   history.replaceState(null, '', location.pathname);
 }
-const SKRIPT = 'https://script.google.com/macros/s/SKRIPT_ID/exec';
+const SKRIPT = 'https://script.google.com/macros/s/AKfycbzMIwcownUe_xqBOWEHoxr1wHaIqXoPcyTzSsvzZMNQ_1yrIFC-QyOKcht9SaP1LMJ_7w/exec';
 const url = SKRIPT.indexOf('SKRIPT_ID') < 0 ? SKRIPT : (speicher.url || '');
 const istMira = !!(speicher.k && speicher.url);
 let schluessel = istMira ? speicher.k : '';
