@@ -1,0 +1,224 @@
+// 3rings Online – Videoraum fuer Klient:innen (11.12.2026)
+// Laeuft in Miras eigenem Google-Konto (script.google.com). Es wird NICHTS aufgenommen und nichts in Drive gespeichert.
+// Aufgaben:
+//  1. Zugang: festes Klienten-Passwort (nur als Pruefwert gespeichert), Schutz gegen Raten.
+//  2. Einzelgespraech (bis 4 Personen): Verbindungsdaten austauschen, das Gespraech selbst laeuft direkt + verschluesselt.
+//  3. Gruppe (bis 15+): Zugangsschein (JWT) fuer den kostenlosen 8x8-Jitsi-Plan ausstellen –
+//     mit Geraetezaehler pro Monat. Ab WARNUNG kommt eine E-Mail, ab SPERRE kommt KEIN neues Geraet mehr hinein
+//     (so entstehen nie Kosten). Puffer zum 8x8-Limit von 25: falls 8x8 ein Geraet doppelt zaehlt.
+
+const WARNUNG = 15;       // ab hier: Hinweis + E-Mail
+const SPERRE = 20;        // ab hier: kein neues Geraet mehr fuer Gruppen (8x8 kostenlos bis 25)
+const SITZUNG_MS = 6 * 3600 * 1000;
+const PERSONEN = ['mira', 'gast1', 'gast2', 'gast3'];
+const werOk_ = w => PERSONEN.indexOf(w) >= 0;
+
+// ===== Einmal von Hand ausfuehren: Funktion "einrichten" -> Ausfuehren. Zeigt deinen Einrichtungs-Link. =====
+function einrichten() {
+  const p = PropertiesService.getScriptProperties();
+  let k = p.getProperty('SCHLUESSEL');
+  if (!k) {
+    k = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
+    p.setProperty('SCHLUESSEL', k);
+  }
+  const url = ScriptApp.getService().getUrl() || '(erst bereitstellen, dann nochmal ausfuehren)';
+  Logger.log('Einrichtungs-Link (geheim halten, nur auf DEINEN Geraeten oeffnen):\n' +
+    'https://online.3rings.de/#einrichten/' + Utilities.base64EncodeWebSafe(url).replace(/=+$/, '') + '/' + k);
+  Logger.log('8x8 eingetragen: ' + (p.getProperty('JAAS_APP') && p.getProperty('JAAS_KID') && p.getProperty('JAAS_KEY') ? 'ja' : 'NEIN'));
+}
+
+function antwort_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function gleich_(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let x = 0; for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return x === 0;
+}
+function istMira_(k) { const s = PropertiesService.getScriptProperties().getProperty('SCHLUESSEL'); return !!s && gleich_(k, s); }
+function pwHash_(pw) {
+  const p = PropertiesService.getScriptProperties();
+  let salz = p.getProperty('SALZ');
+  if (!salz) { salz = Utilities.getUuid(); p.setProperty('SALZ', salz); }
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salz + '|' + pw, Utilities.Charset.UTF_8));
+}
+function monat_() { return Utilities.formatDate(new Date(), 'Europe/Berlin', 'yyyy-MM'); }
+function sitzung_() {
+  const v = PropertiesService.getScriptProperties().getProperty('SITZUNG');
+  if (!v) return null;
+  const s = JSON.parse(v);
+  return s.bis > Date.now() ? s : null;
+}
+
+// ----- Geraetezaehler (nur Gruppen) -----
+function geraete_() {
+  const p = PropertiesService.getScriptProperties();
+  const m = monat_();
+  let d = JSON.parse(p.getProperty('GERAETE') || '{}');
+  if (d.m !== m) d = { m: m, ids: [], mailW: false, mailS: false };
+  return d;
+}
+function mail_(betreff, text) {
+  try { MailApp.sendEmail(Session.getEffectiveUser().getEmail(), '3rings Online: ' + betreff, text); } catch (e) {}
+}
+// Neues Geraet zulassen? true = darf rein (zaehlt jetzt mit), false = Monatsgrenze erreicht
+function geraetZulassen_(kid) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const p = PropertiesService.getScriptProperties();
+    const d = geraete_();
+    if (d.ids.indexOf(kid) >= 0) return { ok: true, anzahl: d.ids.length };
+    if (d.ids.length >= SPERRE) {
+      if (!d.mailS) { d.mailS = true; p.setProperty('GERAETE', JSON.stringify(d));
+        mail_('Gruppen fuer diesen Monat voll', 'Es sind ' + d.ids.length + ' Geraete in Gruppen-Gespraechen gezaehlt. ' +
+          'Bis zum Monatsende kommt kein neues Geraet mehr in eine Gruppe (so entstehen keine Kosten). ' +
+          'Wer diesen Monat schon dabei war, kommt weiter rein. Einzelgespraeche gehen ganz normal.'); }
+      return { ok: false, anzahl: d.ids.length };
+    }
+    d.ids.push(kid);
+    if (d.ids.length >= WARNUNG && !d.mailW) { d.mailW = true;
+      mail_('nur noch ' + (SPERRE - d.ids.length) + ' neue Geraete fuer Gruppen', 'Diesen Monat sind ' + d.ids.length +
+        ' Geraete in Gruppen gezaehlt. Ab ' + SPERRE + ' kommt kein neues Geraet mehr hinein (kostenlose Grenze). ' +
+        'Plane groessere Gruppen ggf. fuer den naechsten Monat.'); }
+    p.setProperty('GERAETE', JSON.stringify(d));
+    return { ok: true, anzahl: d.ids.length };
+  } finally { lock.releaseLock(); }
+}
+
+// ----- 8x8-Zugangsschein (JWT, RS256) -----
+function b64u_(x) { return (typeof x === 'string' ? Utilities.base64EncodeWebSafe(x, Utilities.Charset.UTF_8) : Utilities.base64EncodeWebSafe(x)).replace(/=+$/, ''); }
+function jwt_(raum, name, moderator, kid) {
+  const p = PropertiesService.getScriptProperties();
+  const app = p.getProperty('JAAS_APP'), keyId = p.getProperty('JAAS_KID');
+  let key = p.getProperty('JAAS_KEY') || '';
+  if (!app || !keyId || !key) throw new Error('8x8 nicht eingerichtet');
+  if (key.indexOf('\n') < 0) key = key.replace(/(-----BEGIN PRIVATE KEY-----)\s*/, '$1\n').replace(/\s*(-----END PRIVATE KEY-----)/, '\n$1').replace(/ (?=[A-Za-z0-9+\/=]{20})/g, '\n');
+  const jetzt = Math.floor(Date.now() / 1000);
+  const kopf = { alg: 'RS256', typ: 'JWT', kid: keyId };
+  const inhalt = { aud: 'jitsi', iss: 'chat', sub: app, room: raum, nbf: jetzt - 60, exp: jetzt + 6 * 3600,
+    context: { user: { id: kid, name: name, moderator: moderator ? 'true' : 'false' },
+      features: { recording: 'false', livestreaming: 'false', transcription: 'false', 'outbound-call': 'false', 'sip-outbound-call': 'false' } } };
+  const daten = b64u_(JSON.stringify(kopf)) + '.' + b64u_(JSON.stringify(inhalt));
+  return daten + '.' + b64u_(Utilities.computeRsaSha256Signature(daten, key));
+}
+
+function doGet(e) {
+  const q = e.parameter || {};
+  if (q.typ === 'test') return antwort_({ ok: istMira_(q.k) });
+  return antwort_({ ok: false, fehler: 'typ' });
+}
+
+function doPost(e) {
+  let d;
+  try { d = JSON.parse(e.postData.contents); } catch (x) { return antwort_({ ok: false, fehler: 'daten' }); }
+  try { return antwort_(verarbeiten_(d)); } catch (x) { return antwort_({ ok: false, fehler: String(x.message || x) }); }
+}
+
+function verarbeiten_(d) {
+  const p = PropertiesService.getScriptProperties();
+  const mira = istMira_(d.k);
+  const kidOk = /^[a-z0-9]{8,24}$/.test(d.kid || '');
+
+  // ===== Nur Mira =====
+  if (d.typ === 'passwort') {
+    if (!mira) return { ok: false, fehler: 'schluessel' };
+    if (typeof d.pw !== 'string' || d.pw.length < 6) return { ok: false, fehler: 'mindestens 6 Zeichen' };
+    p.setProperty('KLIENT_PW', pwHash_(d.pw));
+    return { ok: true };
+  }
+  if (d.typ === 'stand') {
+    if (!mira) return { ok: false, fehler: 'schluessel' };
+    const g = geraete_();
+    return { ok: true, anzahl: g.ids.length, warnung: WARNUNG, sperre: SPERRE, monat: g.m, sitzung: sitzung_(),
+      passwort: !!p.getProperty('KLIENT_PW'), jaas: !!(p.getProperty('JAAS_APP') && p.getProperty('JAAS_KEY')) };
+  }
+  if (d.typ === 'start') {  // Mira oeffnet den Raum: einzel oder gruppe
+    if (!mira || !kidOk) return { ok: false, fehler: 'schluessel' };
+    const modus = d.modus === 'gruppe' ? 'gruppe' : 'einzel';
+    const s = { modus: modus, raum: Utilities.getUuid().replace(/-/g, '').slice(0, 20), t: Utilities.getUuid().replace(/-/g, ''),
+      bis: Date.now() + SITZUNG_MS };
+    if (modus === 'gruppe') {
+      const z = geraetZulassen_(d.kid);
+      if (!z.ok) return { ok: false, fehler: 'monat_voll', anzahl: z.anzahl };
+      p.setProperty('SITZUNG', JSON.stringify(s));
+      return { ok: true, sitzung: s, jwt: jwt_(s.raum, 'Mira', true, d.kid), app: p.getProperty('JAAS_APP'), anzahl: z.anzahl };
+    }
+    p.setProperty('SITZUNG', JSON.stringify(s));
+    CacheService.getScriptCache().remove('pl_' + s.raum);
+    return { ok: true, sitzung: s };
+  }
+  if (d.typ === 'ende') {
+    if (!mira) return { ok: false, fehler: 'schluessel' };
+    p.deleteProperty('SITZUNG');
+    return { ok: true };
+  }
+
+  // ===== Klient:in mit Passwort =====
+  if (d.typ === 'eintritt') {
+    const c = CacheService.getScriptCache();
+    const fehl = parseInt(c.get('fehl') || '0', 10);
+    if (fehl >= 10) return { ok: false, fehler: 'gesperrt' };
+    const soll = p.getProperty('KLIENT_PW');
+    if (!soll || typeof d.pw !== 'string' || !gleich_(pwHash_(d.pw), soll)) {
+      c.put('fehl', String(fehl + 1), 3600);
+      return { ok: false, fehler: 'passwort' };
+    }
+    const s = sitzung_();
+    if (!s) return { ok: false, fehler: 'noch_nicht' };
+    if (s.modus === 'gruppe') {
+      if (!kidOk) return { ok: false, fehler: 'kid' };
+      const z = geraetZulassen_(d.kid);
+      if (!z.ok) return { ok: false, fehler: 'monat_voll' };
+      const name = String(d.name || 'Gast').replace(/[<>]/g, '').slice(0, 40) || 'Gast';
+      return { ok: true, modus: 'gruppe', raum: s.raum, jwt: jwt_(s.raum, name, false, d.kid), app: p.getProperty('JAAS_APP') };
+    }
+    return { ok: true, modus: 'einzel', raum: s.raum, t: s.t };
+  }
+
+  // ===== Einzelgespraech: Verbindungsdaten =====
+  const s = sitzung_();
+  if (!s || s.modus !== 'einzel' || d.raum !== s.raum) return { ok: false, fehler: 'schluessel' };
+  let wer;
+  if (mira) wer = 'mira';
+  else if (gleich_(d.k, s.t)) wer = /^gast[1-3]$/.test(d.wer || '') ? d.wer : 'gast1';
+  else return { ok: false, fehler: 'schluessel' };
+
+  if (d.typ === 'platz') {
+    if (wer === 'mira') return { ok: true, wer: 'mira' };
+    if (!kidOk) return { ok: false, fehler: 'kid' };
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      const c = CacheService.getScriptCache();
+      const pl = JSON.parse(c.get('pl_' + s.raum) || '{}');
+      if (!pl[d.kid]) {
+        const belegt = Object.keys(pl).map(x => pl[x]);
+        const frei = ['gast1', 'gast2', 'gast3'].filter(x => belegt.indexOf(x) < 0)[0];
+        if (!frei) return { ok: false, fehler: 'voll' };
+        pl[d.kid] = frei; c.put('pl_' + s.raum, JSON.stringify(pl), 21600);
+      }
+      return { ok: true, wer: pl[d.kid] };
+    } finally { lock.releaseLock(); }
+  }
+  if (d.typ === 'signal') {
+    if (['angebot', 'antwort'].indexOf(d.was) < 0 || !werOk_(d.an) || d.an === wer) return { ok: false, fehler: 'ungueltig' };
+    const v = JSON.stringify(d.wert || null);
+    if (v.length > 90000) return { ok: false, fehler: 'zu gross' };
+    CacheService.getScriptCache().put('s_' + s.raum + '_' + d.was + '_' + wer + '_' + d.an, v, 21600);
+    return { ok: true };
+  }
+  if (d.typ === 'lage') {
+    const c = CacheService.getScriptCache();
+    c.put('da_' + s.raum + '_' + wer, String(Date.now()), 600);
+    const keys = [];
+    PERSONEN.forEach(x => { keys.push('da_' + s.raum + '_' + x);
+      if (x !== wer) { keys.push('s_' + s.raum + '_angebot_' + x + '_' + wer); keys.push('s_' + s.raum + '_antwort_' + x + '_' + wer); } });
+    const v = c.getAll(keys), da = {}, angebote = {}, antworten = {};
+    PERSONEN.forEach(x => {
+      const t = v['da_' + s.raum + '_' + x];
+      if (t && Date.now() - parseInt(t, 10) < 15000) da[x] = 1;
+      const a = v['s_' + s.raum + '_angebot_' + x + '_' + wer], b = v['s_' + s.raum + '_antwort_' + x + '_' + wer];
+      if (a) angebote[x] = JSON.parse(a); if (b) antworten[x] = JSON.parse(b);
+    });
+    return { ok: true, ich: wer, da: da, angebote: angebote, antworten: antworten };
+  }
+  return { ok: false, fehler: 'typ' };
+}
