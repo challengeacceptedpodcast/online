@@ -197,8 +197,8 @@ if (teile[0] === 'einrichten' && teile.length >= 3) {
   history.replaceState(null, '', location.pathname);
 }
 const SKRIPT = 'https://script.google.com/macros/s/AKfycbzMIwcownUe_xqBOWEHoxr1wHaIqXoPcyTzSsvzZMNQ_1yrIFC-QyOKcht9SaP1LMJ_7w/exec';
-const url = SKRIPT.indexOf('SKRIPT_ID') < 0 ? SKRIPT : (speicher.url || '');
-const istMira = !!(speicher.k && speicher.url);
+const url = SKRIPT;  // immer die feste Web-App-Adresse (nicht /dev)
+const istMira = !!speicher.k;
 let schluessel = istMira ? speicher.k : '';
 let raum = '', modus = '', ich = istMira ? 'mira' : '', name = '';
 
@@ -209,7 +209,7 @@ const msg = (id, text, art) => { const d = $(id); d.innerHTML = ''; if (!text) r
 async function senden(daten, versuche = 4) {
   for (let i = 0; ; i++) {
     try {
-      const r = await fetch(istMira ? speicher.url : url, {method: 'POST', body: JSON.stringify(Object.assign({k: schluessel, raum, wer: ich, kid: speicher.kid}, daten))});
+      const r = await fetch(url, {method: 'POST', body: JSON.stringify(Object.assign({k: schluessel, raum, wer: ich, kid: speicher.kid}, daten))});
       const j = await r.json();
       if (j.ok) return j;
       const e = new Error(j.fehler || 'Fehler'); e.code = j.fehler; e.endgueltig = true; e.daten = j; throw e;
