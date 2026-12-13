@@ -31,7 +31,8 @@ button.gold{background:var(--gold);color:var(--ink)}
 button.zweit{background:#fff;color:var(--ink);border:2px solid var(--ink)}
 button:disabled{opacity:.45;cursor:default}
 input{width:100%;min-height:50px;font:16px "Raleway",system-ui,sans-serif;padding:12px;border-radius:10px;border:2px solid var(--rand);background:#fff;color:var(--ink)}
-input:focus,button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+select{width:100%;min-height:50px;font:16px "Raleway",system-ui,sans-serif;padding:10px;border-radius:10px;border:2px solid var(--rand);background:#fff;color:var(--ink)}
+input:focus,select:focus,button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 label{display:block;margin-top:14px;font-weight:700}
 .karte{background:var(--hell);border:1px solid var(--rand);border-radius:16px;padding:16px;margin:14px 0}
 .link{word-break:break-all;font-size:15px;background:#fff;padding:10px;border-radius:8px;border:1px solid var(--rand)}
@@ -134,6 +135,10 @@ ol{padding-left:22px;margin:6px 0}
   <button class="gold" id="v-kamera">Kamera &amp; Mikrofon erlauben</button>
   <div id="v-test" hidden>
     <video id="v-bild" playsinline muted autoplay style="width:100%;border-radius:12px;transform:scaleX(-1);background:#000"></video>
+    <label for="v-cam">Kamera</label>
+    <select id="v-cam"></select>
+    <label for="v-mic">Mikrofon</label>
+    <select id="v-mic"></select>
     <div class="balken"><i id="v-pegel"></i></div>
     <p class="klein">Sprich kurz – der grüne Balken zeigt, dass dein Mikrofon geht.</p>
     <button class="gold" id="v-rein">Jetzt in den Raum</button>
@@ -312,12 +317,26 @@ function gruppeStarten(app, jwt, anzeigename) {
 
 // ================= Einzelgespraech: direkt + verschluesselt, bis 4 Personen =================
 let strom = null, pegelTimer = null;
+async function geraeteListe() {  // alle Kameras + Mikrofone des Geraets zur Auswahl
+  const alle = await navigator.mediaDevices.enumerateDevices();
+  const fuellen = (sel, art, aktiv) => { sel.innerHTML = '';
+    alle.filter(d => d.kind === art).forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId;
+      o.textContent = d.label || (art === 'videoinput' ? 'Kamera ' : 'Mikrofon ') + (i + 1); if (d.deviceId === aktiv) o.selected = true; sel.appendChild(o); }); };
+  const vs = strom && strom.getVideoTracks()[0], as = strom && strom.getAudioTracks()[0];
+  fuellen($('v-cam'), 'videoinput', vs && vs.getSettings().deviceId);
+  fuellen($('v-mic'), 'audioinput', as && as.getSettings().deviceId);
+}
 async function kameraAn() {
-  strom = await navigator.mediaDevices.getUserMedia({
-    video: {width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 30, max: 30}},
-    audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}
+  if (strom) strom.getTracks().forEach(t => t.stop());
+  clearInterval(pegelTimer);
+  const cam = speicher.cam, mic = speicher.mic;
+  const holen = (mitWahl) => navigator.mediaDevices.getUserMedia({
+    video: Object.assign({width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 30, max: 30}}, mitWahl && cam ? {deviceId: {exact: cam}} : {}),
+    audio: Object.assign({echoCancellation: true, noiseSuppression: true, autoGainControl: true}, mitWahl && mic ? {deviceId: {exact: mic}} : {})
   });
+  try { strom = await holen(true); } catch (e) { if (cam || mic) strom = await holen(false); else throw e; }
   $('v-bild').srcObject = strom;
+  geraeteListe().catch(() => {});
   try {
     const ac = new (window.AudioContext || window.webkitAudioContext)();
     const an = ac.createAnalyser(); an.fftSize = 512; ac.createMediaStreamSource(strom).connect(an);
@@ -460,6 +479,8 @@ $('v-kamera').onclick = async () => {
   try { await kameraAn(); $('v-kamera').hidden = true; $('v-test').hidden = false; msg('v-msg', ''); } catch (e) { kameraHilfe(e); }
 };
 $('v-rein').onclick = rein;
+$('v-cam').onchange = async () => { speicher.cam = $('v-cam').value; speichern(); try { await kameraAn(); } catch (e) { kameraHilfe(e); } };
+$('v-mic').onchange = async () => { speicher.mic = $('v-mic').value; speichern(); try { await kameraAn(); } catch (e) { kameraHilfe(e); } };
 
 // Start
 if (!window.isSecureContext) {
