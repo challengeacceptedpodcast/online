@@ -361,7 +361,29 @@ function anzeigen() {
   // Hilfe: andere sind da, aber nach 20 Sek. keine Verbindung
   if (n) { leer = 0; } else if (andereDa) { if (!leer) leer = Date.now(); else if (Date.now() - leer > 20000 && !hilfeGezeigt) { hilfeGezeigt = true; $('hilfe').classList.add('an'); } }
 }
-function sendeSpur() { return bildschirm ? bildschirm.getVideoTracks()[0] : strom.getVideoTracks()[0]; }
+// Bildschirm teilen wie bei Zoom: Bildschirm gross, eigene Kamera klein unten rechts (ein gemeinsames Bild)
+let misch = null;
+function mischStarten() {
+  const B = 1920, H = 1080, c = document.createElement('canvas'); c.width = B; c.height = H;
+  const g = c.getContext('2d');
+  const neuVideo = s => { const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.srcObject = s; v.play().catch(() => {}); return v; };
+  const vs = neuVideo(bildschirm), vc = neuVideo(new MediaStream(strom.getVideoTracks()));
+  const zeichnen = () => {
+    g.fillStyle = '#090119'; g.fillRect(0, 0, B, H);
+    if (vs.videoWidth) { const f = Math.min(B / vs.videoWidth, H / vs.videoHeight), w = vs.videoWidth * f, h = vs.videoHeight * f;
+      g.drawImage(vs, (B - w) / 2, (H - h) / 2, w, h); }
+    const kt = strom && strom.getVideoTracks()[0];
+    if (kt && kt.enabled && vc.videoWidth) { const w = 400, h = Math.round(w * vc.videoHeight / vc.videoWidth), x = B - w - 28, y = H - h - 28;
+      g.fillStyle = '#EED440'; g.fillRect(x - 5, y - 5, w + 10, h + 10); g.drawImage(vc, x, y, w, h); }
+  };
+  // Takt aus einem Worker: laeuft weiter, auch wenn du gerade in PowerPoint bist (Browser-Tab im Hintergrund)
+  const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 66)'], {type: 'text/javascript'})));
+  w.onmessage = zeichnen; zeichnen();
+  const s = c.captureStream(15); const t = s.getVideoTracks()[0]; t.contentHint = 'detail';
+  misch = {w, s, vs, vc, t};
+}
+function mischStoppen() { if (!misch) return; misch.w.terminate(); misch.s.getTracks().forEach(t => t.stop()); misch.vs.srcObject = null; misch.vc.srcObject = null; misch = null; }
+function sendeSpur() { return bildschirm && misch ? misch.t : strom.getVideoTracks()[0]; }
 function verbindungNeu(p) {
   const alt = verb[p];
   if (alt) { try { alt.pc.close(); } catch (e) {} }
@@ -427,6 +449,7 @@ function raumVerlassen(text) {
   imRaum = false; clearInterval(pollTimer);
   Object.values(verb).forEach(v => { try { v.pc.close(); } catch (e) {} }); Object.keys(verb).forEach(k => { if (verb[k].video) verb[k].video.remove(); delete verb[k]; });
   if (bildschirm) { bildschirm.getTracks().forEach(t => t.stop()); bildschirm = null; }
+  mischStoppen();
   if (strom) { strom.getTracks().forEach(t => t.stop()); strom = null; }
   $('raum').classList.remove('an'); $('hilfe').classList.remove('an');
   $('v-kamera').hidden = false; $('v-test').hidden = true;
@@ -439,17 +462,18 @@ $('b-kamera').onclick = () => { const t = strom.getVideoTracks()[0]; t.enabled =
 async function spurTauschen() {
   const neu = sendeSpur();
   for (const v of Object.values(verb)) for (const s of v.pc.getSenders()) if (s.track && s.track.kind === 'video') await s.replaceTrack(neu).catch(() => {});
-  $('ich').srcObject = bildschirm || strom; $('ich').classList.toggle('spiegel', !bildschirm);
+  $('ich').srcObject = bildschirm && misch ? misch.s : strom; $('ich').classList.toggle('spiegel', !bildschirm);
   $('b-teilen').classList.toggle('teilt', !!bildschirm); $('b-teilen').textContent = bildschirm ? '⏹ Teilen beenden' : '🖥️ Teilen';
 }
 $('b-teilen').onclick = async () => {
-  if (bildschirm) { bildschirm.getTracks().forEach(t => t.stop()); bildschirm = null; return spurTauschen(); }
+  const beenden = () => { if (bildschirm) bildschirm.getTracks().forEach(t => t.stop()); bildschirm = null; spurTauschen(); mischStoppen(); };
+  if (bildschirm) return beenden();
   try {
     bildschirm = await navigator.mediaDevices.getDisplayMedia({video: {frameRate: {ideal: 15}}, audio: false});
-    const t = bildschirm.getVideoTracks()[0]; t.contentHint = 'detail';
-    t.onended = () => { bildschirm = null; spurTauschen(); };
+    bildschirm.getVideoTracks()[0].onended = beenden;
+    mischStarten();
     spurTauschen();
-  } catch (e) { bildschirm = null; }
+  } catch (e) { bildschirm = null; mischStoppen(); }
 };
 $('h-neu').onclick = () => { $('hilfe').classList.remove('an'); hilfeGezeigt = false; leer = 0;
   Object.keys(verb).forEach(p => { verb[p].seit = 0; verb[p].pc.close(); }); lage(); };
