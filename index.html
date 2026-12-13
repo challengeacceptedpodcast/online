@@ -32,6 +32,7 @@ button.zweit{background:#fff;color:var(--ink);border:2px solid var(--ink)}
 button:disabled{opacity:.45;cursor:default}
 input{width:100%;min-height:50px;font:16px "Raleway",system-ui,sans-serif;padding:12px;border-radius:10px;border:2px solid var(--rand);background:#fff;color:var(--ink)}
 select{width:100%;min-height:50px;font:16px "Raleway",system-ui,sans-serif;padding:10px;border-radius:10px;border:2px solid var(--rand);background:#fff;color:var(--ink)}
+.pwbox{position:relative}.pwbox input{padding-right:56px}.pwbox .auge{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:46px;min-height:42px;margin:0;padding:0;background:transparent;color:var(--ink);font-size:20px;border-radius:8px}.pwbox .auge.an{background:var(--hell)}
 input:focus,select:focus,button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 label{display:block;margin-top:14px;font-weight:700}
 .karte{background:var(--hell);border:1px solid var(--rand);border-radius:16px;padding:16px;margin:14px 0}
@@ -108,7 +109,7 @@ ol{padding-left:22px;margin:6px 0}
     </div>
     <button class="zweit" id="m-kopie">Link kopieren</button>
     <label for="m-pw">Klienten-Passwort ändern (mind. 6 Zeichen)</label>
-    <input id="m-pw" type="password" autocomplete="new-password">
+    <div class="pwbox"><input id="m-pw" type="password" autocomplete="new-password"><button type="button" class="auge" data-fuer="m-pw" aria-label="Passwort anzeigen" title="Passwort anzeigen">👁</button></div>
     <button class="zweit" id="m-pw-ok">Passwort speichern</button>
     <div id="m-pw-msg"></div>
   </div>
@@ -121,7 +122,7 @@ ol{padding-left:22px;margin:6px 0}
   <label for="pw-name">Dein Vorname</label>
   <input id="pw-name" autocomplete="given-name" maxlength="40">
   <label for="pw-ein">Passwort</label>
-  <input id="pw-ein" type="password" autocomplete="off">
+  <div class="pwbox"><input id="pw-ein" type="password" autocomplete="off"><button type="button" class="auge" data-fuer="pw-ein" aria-label="Passwort anzeigen" title="Passwort anzeigen">👁</button></div>
   <button class="gold" id="pw-ok">Weiter</button>
   <div id="pw-msg"></div>
   <p class="klein">Es wird nichts aufgenommen. Infos: <a href="https://www.3rings.de/datenschutz" target="_blank" rel="noopener">Datenschutz</a></p>
@@ -268,7 +269,7 @@ $('m-kopie').onclick = async () => { try { await navigator.clipboard.writeText(L
 $('m-pw-ok').onclick = async () => {
   const pw = $('m-pw').value;
   if (pw.length < 6) return msg('m-pw-msg', 'Bitte mindestens 6 Zeichen.', 'fehler');
-  try { await senden({typ: 'passwort', pw}, 1); $('m-pw').value = ''; msg('m-pw-msg', 'Passwort gespeichert ✅', 'ok'); }
+  try { await senden({typ: 'passwort', pw}, 1); $('m-pw').value = ''; $('m-pw').type = 'password'; msg('m-pw-msg', 'Passwort gespeichert ✅', 'ok'); }
   catch (e) { msg('m-pw-msg', 'Hat nicht geklappt: ' + e.message, 'fehler'); }
 };
 
@@ -502,6 +503,9 @@ function kameraHilfe(e) {
 $('v-kamera').onclick = async () => {
   try { await kameraAn(); $('v-kamera').hidden = true; $('v-test').hidden = false; msg('v-msg', ''); } catch (e) { kameraHilfe(e); }
 };
+document.querySelectorAll('.auge').forEach(b => b.onclick = () => { const f = $(b.dataset.fuer), zeigen = f.type === 'password';
+  f.type = zeigen ? 'text' : 'password'; b.classList.toggle('an', zeigen); b.textContent = zeigen ? '🙈' : '👁';
+  b.title = b.ariaLabel = zeigen ? 'Passwort verbergen' : 'Passwort anzeigen'; f.focus(); });
 $('v-rein').onclick = rein;
 $('v-cam').onchange = async () => { speicher.cam = $('v-cam').value; speichern(); try { await kameraAn(); } catch (e) { kameraHilfe(e); } };
 $('v-mic').onchange = async () => { speicher.mic = $('v-mic').value; speichern(); try { await kameraAn(); } catch (e) { kameraHilfe(e); } };
