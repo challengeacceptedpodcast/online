@@ -130,7 +130,7 @@ ol{padding-left:22px;margin:6px 0}
 <section class="seite" id="s-vorber">
   <h1>Kamera-<em>Check</em></h1>
   <div class="hinweis">🎧 Am besten mit <b>Kopfhörern</b> – dann hallt nichts.</div>
-  <div class="hinweis">📶 Ruhiger Ort mit gutem Internet. Am Laptop klappt es am besten mit <b>Chrome, Edge oder Safari</b>.</div>
+  <div class="hinweis">📶 Ruhiger Ort mit gutem Internet. Am Laptop klappt es mit <b>Chrome, Edge, Firefox oder Safari</b>.</div>
   <button class="gold" id="v-kamera">Kamera &amp; Mikrofon erlauben</button>
   <div id="v-test" hidden>
     <video id="v-bild" playsinline muted autoplay style="width:100%;border-radius:12px;transform:scaleX(-1);background:#000"></video>
@@ -178,6 +178,7 @@ ol{padding-left:22px;margin:6px 0}
 
 <script>
 {
+if (location.protocol === 'http:' && location.hostname !== 'localhost') { location.replace('https://' + location.host + location.pathname + location.hash); }
 const $ = id => document.getElementById(id);
 document.querySelectorAll('.seite').forEach(s => s.prepend($('kopf').content.cloneNode(true)));
 const LINK = 'https://online.3rings.de/';
@@ -461,8 +462,10 @@ $('v-kamera').onclick = async () => {
 $('v-rein').onclick = rein;
 
 // Start
-if (!window.RTCPeerConnection || !navigator.mediaDevices) {
-  document.body.innerHTML = '<div class="seite an"><h1>Bitte anderen Browser nutzen</h1><p>Öffne den Link in Chrome, Edge oder Safari.</p></div>';
+if (!window.isSecureContext) {
+  document.body.innerHTML = '<div class="seite an"><h1>Sichere Verbindung fehlt</h1><p>Bitte die Seite mit <b>https://</b> öffnen: https://online.3rings.de</p></div>';
+} else if (!window.RTCPeerConnection || !navigator.mediaDevices) {
+  document.body.innerHTML = '<div class="seite an"><h1>Bitte anderen Browser nutzen</h1><p>Öffne den Link in Chrome, Edge, Firefox oder Safari.</p></div>';
 } else if (istMira) { zeige('s-mira'); standLaden(); }
 else if (!url) zeige('s-einrichten');
 else zeige('s-pw');
